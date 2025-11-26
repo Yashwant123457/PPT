@@ -1,0 +1,223 @@
+# perfect_borders_fixed_v8.py
+
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from pptx.dml.color import RGBColor
+from pptx.enum.text import PP_ALIGN, MSO_VERTICAL_ANCHOR
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import qn, nsdecls
+import math
+
+# --- Helper Functions ---
+
+def set_cell_border(cell, rgb=(0, 0, 0), width_emu="19050"):
+    """
+    Apply a solid border to all four sides of a table cell.
+    
+    Args:
+        cell: The table cell to apply the border to.
+        rgb (tuple): The RGB color for the border.
+        width_emu (str): The width of the border in English Metric Units (EMU).
+                         12700 EMU is approximately 1pt. 19050 is ~1.5pt.
+    """
+    tc = cell._tc
+    tcPr = tc.get_or_add_tcPr()
+
+    # Define the XML for a solid border line
+    r, g, b = rgb
+    hex_color = f"{r:02X}{g:02X}{b:02X}"
+    line_xml_template = (
+        f'<a:ln {nsdecls("a")} w="{width_emu}" cap="flat" cmpd="sng" algn="ctr">'
+        f'  <a:solidFill><a:srgbClr val="{hex_color}"/></a:solidFill>'
+        f'  <a:prstDash val="solid"/>'
+        f'</a:ln>'
+    )
+
+    # Apply the border to each side (Left, Right, Top, Bottom)
+    for side in ("lnL", "lnR", "lnT", "lnB"):
+        # Remove any existing border definitions to avoid duplicates
+        existing_ln = tcPr.find(qn(f"a:{side}"))
+        if existing_ln is not None:
+            tcPr.remove(existing_ln)
+        
+        # Create and append the new border element by replacing the tag name
+        border_element = parse_xml(line_xml_template.replace("a:ln", f"a:{side}"))
+        tcPr.append(border_element)
+
+
+def clear_table_style(table):
+    """
+    Remove the default table style from a table.
+    This prevents theme styles from overriding custom cell formatting like borders.
+    """
+    tbl = table._tbl
+    tblPr = tbl.get_or_add_tblPr()
+    style_id = tblPr.find(qn("a:tableStyleId"))
+    if style_id is not None:
+        tblPr.remove(style_id)
+
+# --- Main Presentation Function ---
+
+def create_dealer_ppt_with_status(filename, title_text, data):
+    """
+    Generates a PowerPoint presentation with a formatted table and status circles.
+    """
+    prs = Presentation()
+    slide_layout = prs.slide_layouts[5]  # Blank layout
+    slide = prs.slides.add_slide(slide_layout)
+
+    # ---- Title ----
+    title_box = slide.shapes.add_textbox(Inches(0.25), Inches(0.25), Inches(10.5), Inches(0.75))
+    title_frame = title_box.text_frame
+    p = title_frame.paragraphs[0]
+    p.text = title_text
+    p.alignment = PP_ALIGN.CENTER
+    run = p.runs[0]
+    run.font.size = Pt(28)
+    run.font.bold = True
+    run.font.color.rgb = RGBColor(255, 255, 255) # White font
+    run.font.name = "Arial"
+    title_box.fill.solid()
+    title_box.fill.fore_color.rgb = RGBColor(0, 100, 0)  # Dark green background
+
+    # ---- Table Setup ----
+    headings = [
+        "SNo", "Change", "Brief about change", "What is impact",
+        "Dev effort", "Gone Live Date", "Remarks", "Status"
+    ]
+    try:
+        status_col_idx = headings.index("Status")
+        brief_col_idx = headings.index("Brief about change")
+    except ValueError as e:
+        raise ValueError(f"A required column is missing from headings: {e}")
+
+    rows, cols = len(data) + 1, len(headings)
+    table_shape = slide.shapes.add_table(
+        rows, cols, Inches(0.25), Inches(1.25), Inches(10.5), Inches(1.5)
+    )
+    table = table_shape.table
+    
+    clear_table_style(table)
+
+    # **FIX**: Set column widths to make 'Brief about change' the widest
+    col_widths = [Inches(0.5), Inches(1.5), Inches(3.5), Inches(1.0), 
+                  Inches(1.0), Inches(1.25), Inches(1.0), Inches(0.75)]
+    for i, width in enumerate(col_widths):
+        table.columns[i].width = width
+
+    # ---- Header Row Formatting ----
+    for col_idx, heading_text in enumerate(headings):
+        cell = table.cell(0, col_idx)
+        cell.text = heading_text
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = RGBColor(0, 51, 102)  # Dark blue header
+        cell.vertical_anchor = MSO_VERTICAL_ANCHOR.MIDDLE
+        
+        para = cell.text_frame.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        
+        run = para.runs[0]
+        run.font.size = Pt(14)
+        run.font.bold = True
+        run.font.color.rgb = RGBColor(255, 255, 255)
+        run.font.name = "Arial"
+        set_cell_border(cell, rgb=(0, 0, 0))
+
+    # ---- STAGE 1: Populate Table Content ----
+    alignment_rules = [
+        PP_ALIGN.CENTER, PP_ALIGN.LEFT, PP_ALIGN.LEFT, PP_ALIGN.LEFT,
+        PP_ALIGN.CENTER, PP_ALIGN.CENTER, PP_ALIGN.LEFT, PP_ALIGN.CENTER
+    ]
+
+    for r_idx, row_data in enumerate(data, start=1):
+        for c_idx, cell_text in enumerate(row_data):
+            cell = table.cell(r_idx, c_idx)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = RGBColor(255, 255, 255)  # White background
+            cell.vertical_anchor = MSO_VERTICAL_ANCHOR.MIDDLE
+            
+            if c_idx != status_col_idx:
+                cell.text = str(cell_text)
+                para = cell.text_frame.paragraphs[0]
+                para.alignment = alignment_rules[c_idx]
+                
+                run = para.runs[0]
+                run.font.size = Pt(12)
+                run.font.color.rgb = RGBColor(0, 0, 0)  # Black text
+                run.font.name = "Arial"
+            
+            set_cell_border(cell, rgb=(0, 0, 0))
+
+    # ---- STAGE 1.5: Dynamically Calculate and Set Row Heights ----
+    for r_idx, row_data in enumerate(data, start=1):
+        brief_text = str(row_data[brief_col_idx])
+        
+        # **FIX**: Adjusted heuristic to account for the wider column.
+        chars_per_line_estimate = 70 
+        num_lines = math.ceil(len(brief_text) / chars_per_line_estimate)
+        
+        # Calculate height: base height + extra for each line.
+        base_height = Inches(0.4)
+        height_per_line = Inches(0.25)
+        
+        # Ensure a minimum height but allow it to grow.
+        calculated_height = base_height + (num_lines * height_per_line)
+        table.rows[r_idx].height = max(Inches(0.6), calculated_height)
+
+
+    # ---- STAGE 2: Add Status Circles ----
+    table_left = table_shape.left
+    table_top = table_shape.top
+    
+    final_col_widths = [c.width for c in table.columns]
+    final_row_heights = [r.height for r in table.rows]
+    
+    status_col_left = table_left + sum(final_col_widths[:status_col_idx])
+    current_row_top = table_top + final_row_heights[0]
+
+    for r_idx, row_data in enumerate(data):
+        status_val = row_data[status_col_idx].lower()
+        
+        cell_width = final_col_widths[status_col_idx]
+        cell_height = final_row_heights[r_idx + 1]
+
+        circle_diameter = Inches(0.25)
+        
+        circle_left = status_col_left + (cell_width - circle_diameter) / 2
+        circle_top = current_row_top + (cell_height - circle_diameter) / 2
+
+        if status_val in ("green", "yellow", "red"):
+            circle = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL, circle_left, circle_top, circle_diameter, circle_diameter
+            )
+            circle.fill.solid()
+            if status_val == "green":
+                circle.fill.fore_color.rgb = RGBColor(0, 176, 80)
+            elif status_val == "yellow":
+                circle.fill.fore_color.rgb = RGBColor(255, 192, 0)
+            elif status_val == "red":
+                circle.fill.fore_color.rgb = RGBColor(255, 0, 0)
+            
+            circle.line.width = Pt(1.5)
+            circle.line.color.rgb = RGBColor(0, 0, 0)
+
+        current_row_top += cell_height
+
+    prs.save(filename)
+    print(f"✅ Presentation saved as {filename}")
+
+
+# ---- Example Data ----
+data = [
+    [1, "Password Revamped Journey", "Password can be reset by the dealer as a self service in ythe dependcy on CRM Ticket is removed thereby reducing ATAT om the reset", "Enhanced dealer experience", "L", "2025-08-01", "Completed", "Green"],
+    [2, "UTR Details Download", "The primary objective of this functionality is to empower authorised general trade and chain dealers with ability to doanwalod UTR details in a structured excel format", "Improved UX", "M", "2025-08-05", "In progress", "Yellow"],
+    [3, "Performance section", "The enhancement provides dealers with the consolidated view of perdomance metrics across 3 critical areas such as sales, collections, and contestes to drive transperancey engageemnet and sekf addessment", "Better performance", "M", "2025-08-15", "Testing", "Green"],
+]
+
+# --- Generate the Presentation ---
+create_dealer_ppt_with_status(
+    "dealer_app.pptx",
+    "Dealer App/Portal Key Enhancements – July & August",
+    data
+)
